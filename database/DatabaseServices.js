@@ -1,78 +1,76 @@
-const fs = require("fs");
-const Database = require("better-sqlite3");
+const mysql = require("mysql2/promise");
 const { hashPassword } = require("../utils/Auth");
 
 class DatabaseService {
     constructor() {
-        this.dbFile = process.env.DATABASE_FILE;
         this.db = null;
     }
 
-    start() {
-        const dbExists = fs.existsSync(this.dbFile);
+	async start() {
+    	try {
+        	this.db = mysql.createPool({
+            	host: process.env.DB_HOST,
+            	port: Number(process.env.DB_PORT),
+            	user: process.env.DB_USER,
+            	password: process.env.DB_PASSWORD,
+            	database: process.env.DB_NAME,
+            	connectionLimit: 10
+        	});
+        	await this.db.query("SELECT 1");
+        	console.log("Database connected.");
+    	} catch (err) {
+        	console.error("Failed to open database:", err);
+        	throw err;
+    	}
+	}
 
+    async createAccount(email, username, password) {
         try {
-            this.db = new Database(this.dbFile);
-
-            console.log(dbExists ? "Database opened." : "Database created.");
-
-            this.db.exec(`
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT NOT NULL UNIQUE,
-                    email TEXT NOT NULL UNIQUE,
-                    password_hash TEXT NOT NULL,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-            `);
+            const [result] = await this.db.execute(
+                "INSERT INTO users (email, username, password_hash) VALUES (?, ?, ?)",
+                [email, username, hashPassword(password)]
+            );
+            return { success: true, id: result.insertId };
         } catch (err) {
-            console.error("Failed to open database:", err);
-            throw err;
+            if (err.code === "ER_DUP_ENTRY") {
+                return { success: false, message: "Email is already registered" };
+            }
+            return { success: false, message: "Failed to create account" };
         }
     }
-	
-    createAccount(email, username, password) {
-		try {
-			const stmt = this.db.prepare(`INSERT INTO users(email, username, password_hash) VALUES (?, ?, ?)`);
-			const result = stmt.run(email, username, hashPassword(password));
-			return {success: true, id: result.lastInsertRowid };
-		} catch (err) {
-			if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
-				return {success: false, message: "Email is already registered" };
-			}
-			return {success: false, message: "Failed to create account"};
-		}
-	}
-	
-	validateLogin(email, password) {
-		try {
-			const account = this.db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
-			if(!account)
-				return {success: false, message: "Invalid Email / Password"}
-			if(hashPassword(password) != account.password_hash)
-				return {success: false, message: "Invalid Email / Password"}
-			return {success: true, account: account}
-		} catch(err) {
-			console.error(err)
-			return {success: false, message: "Something went wrong!"}
-		}
-	}
-	
-	getAccount(id) {
-		const account = this.db.prepare(`SELECT * FROM users WHERE id = ?`).get(id);
-		if(!account)
-			return {success: false, message: "Account doesn't exist"}
-		delete account.password_hash;
-		return account 
-	}
 
-	getAccountFromUser(username) {
-		const account = this.db.prepare(`SELECT * FROM users WHERE username = ?`).get(username);
-		if(!account)
-			return {success: false, message: "Account doesn't exist"}
-		delete account.password_hash;
-		return account
-	}
+    async validateLogin(email, password) {
+        try {
+            const [rows] = await this.db.execute("SELECT * FROM users WHERE email = ?", [email]);
+            const account = rows[0];
+            if (!account)
+                return { success: false, message: "Invalid Email / Password" };
+            if (hashPassword(password) != account.password_hash)
+                return { success: false, message: "Invalid Email / Password" };
+            return { success: true, account };
+        } catch (err) {
+            console.error(err);
+            return { success: false, message: "Something went wrong!" };
+        }
+    }
+
+    async getAccount(id) {
+        const [rows] = await this.db.execute("SELECT * FROM users WHERE id = ?", [id]);
+        const account = rows[0];
+        if (!account)
+            return { success: false, message: "Account doesn't exist" };
+        delete account.password_hash;
+        return account;
+    }
+
+    async getAccountFromUser(username) {
+        const [rows] = await this.db.execute("SELECT * FROM users WHERE username = ?", [username]);
+        const account = rows[0];
+        if (!account)
+            return { success: false, message: "Account doesn't exist" };
+        delete account.password_hash;
+        return account;
+    }
 }
 
 module.exports = new DatabaseService();
