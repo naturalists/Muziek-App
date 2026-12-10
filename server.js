@@ -35,33 +35,32 @@ app.use(session({
 }));
 
 app.use(require('express').json());
-database.start();
 
-app.get("/api/user", (req, res) => {
+app.get("/api/user", async (req, res) => {
 	if(!req.session.userId)
 		return res.status(401).json({ success: false, message: "User isn't logged in" })
-	let account = database.getAccount(req.session.userId)
+	let account = await database.getAccount(req.session.userId)
 	if(account.success == false)
 		return res.status(400).send(account)
-	res.json(database.getAccount(req.session.userId))
+	res.json(await database.getAccount(req.session.userId))
 })
 
-app.post("/api/register", (req, res) => {
+app.post("/api/register", async (req, res) => {
 	const { email, username, password, first_name, last_name } = req.body;
 	if (!email || !username || !password || !first_name || !last_name)
 		return res.status(400).json({ success: false, message: "Invalid form" });
-	let request = database.createAccount(email, username, password, first_name, last_name)
+	let request = await database.createAccount(email, username, password, first_name, last_name)
 	if(!request.success)
 		return res.status(400).send(request);
 	req.session.userId = request.id
 	res.status(201).json({success: true, message: "Account created"})
 });
 
-app.post("/api/login", (req, res) => {
+app.post("/api/login", async (req, res) => {
 	const { email, password } = req.body;
 	if (!email || !password)
 		return res.status(400).json({ success: false, message: "Invalid form" });
-	let request = database.validateLogin(email, password)
+	let request = await database.validateLogin(email, password)
 	if(!request.success)
 		return res.status(401).send(request);
 	req.session.userId = request.account.id
@@ -77,4 +76,4 @@ app.post("/api/logout", (req, res) => {
 	});
 })
 
-app.listen(8000, () => {});
+database.start().then(() => app.listen(8000, () => {}));
